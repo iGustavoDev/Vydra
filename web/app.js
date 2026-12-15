@@ -941,10 +941,8 @@ function renderAppUpdate() {
       : `<span class="muted">Versão de desenvolvimento: a atualização automática só funciona no app baixado pelas Releases.</span>`;
     return;
   }
-  const partial = u.size && u.full_size && u.size < u.full_size;
-  const size = !u.size ? '' : partial
-    ? ` <span class="muted">(download de ${fmtBytes(u.size)}: só o que mudou)</span>`
-    : ` <span class="muted">(${fmtBytes(u.size)})</span>`;
+  // u.size já é o tamanho real a baixar (parcial ou pacote inteiro)
+  const size = u.size ? ` <span class="muted">(${fmtBytes(u.size)})</span>` : '';
   st.innerHTML = `<div>Nova versão disponível: <strong>${esc(u.latest)}</strong>${size}</div>
     ${u.notes ? `<pre class="upd-notes">${esc(u.notes)}</pre>` : ''}
     ${u.blocker
