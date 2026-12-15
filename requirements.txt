@@ -1,0 +1,6 @@
+# curl-cffi: "imitação de navegador", exigida por Facebook, Vimeo e outros sites
+yt-dlp[default,curl-cffi]>=2026.12.12
+pywebview>=6.0
+# apenas para gerar o .exe
+pyinstaller>=6.10
+pillow>=10.0

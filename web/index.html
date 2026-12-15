@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Alguns sites (ex.: TikTok, Facebook) recusam thumbnails quando recebem um "referer" de fora -->
+  <meta name="referrer" content="no-referrer">
+  <title>Vydra</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-theme="dark">
+<div class="app" id="app">
+
+  <!-- ============ Barra lateral: histórico ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sb-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3v11m0 0-4.5-4.5M12 14l4.5-4.5M5 17.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/></svg>
+        </span>
+        <span>Vydra</span>
+      </div>
+      <button class="icon-btn" id="sidebarClose" title="Recolher barra lateral" data-icon="sidebar"></button>
+    </div>
+
+    <button class="new-btn" id="newBtn"><span data-icon="plus"></span>Novo download</button>
+
+    <div class="sb-search">
+      <span data-icon="search"></span>
+      <input id="histSearch" type="text" placeholder="Buscar no histórico" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div class="sb-list" id="historyList"></div>
+
+    <div class="sb-foot">
+      <button class="sb-foot-btn" id="settingsBtn"><span data-icon="settings"></span>Configurações</button>
+      <span class="version" id="versionLabel"></span>
+    </div>
+  </aside>
+
+  <!-- ============ Área principal ============ -->
+  <main class="main is-empty" id="main">
+    <header class="topbar">
+      <button class="icon-btn" id="sidebarOpen" title="Abrir barra lateral" data-icon="sidebar"></button>
+      <div class="spacer"></div>
+      <button class="ghost-btn" id="folderBtn" title="Abrir pasta de downloads"><span data-icon="folder"></span><span class="lbl">Pasta</span></button>
+      <button class="ghost-btn" id="queueBtn" title="Fila de downloads">
+        <span data-icon="list"></span><span class="lbl">Fila</span><span class="badge hidden" id="queueBadge">0</span>
+      </button>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <section class="hero" id="hero">
+        <h1 id="greeting">O que vamos baixar hoje?</h1>
+        <p>Cole o link de um vídeo do YouTube, TikTok, Facebook, Instagram, X e muitos outros sites.</p>
+      </section>
+      <div class="feed" id="feed"></div>
+    </div>
+
+    <div class="composer-wrap">
+      <button class="clip-chip hidden" id="clipChip"><span data-icon="clipboard"></span><span id="clipText"></span></button>
+      <form class="composer" id="composer" autocomplete="off">
+        <textarea id="input" rows="1" placeholder="Cole aqui o link do vídeo…" spellcheck="false"></textarea>
+        <div class="composer-row">
+          <div class="seg" id="modeSeg" role="tablist">
+            <button type="button" data-mode="video" class="active"><span data-icon="video"></span>Vídeo</button>
+            <button type="button" data-mode="audio"><span data-icon="music"></span>Áudio</button>
+          </div>
+          <div class="spacer"></div>
+          <button type="submit" class="send-btn" id="sendBtn" title="Analisar" disabled data-icon="arrowUp"></button>
+        </div>
+      </form>
+      <div class="suggestions" id="suggestions">
+        <button data-suggest="video"><span data-icon="video"></span>Vídeo em MP4</button>
+        <button data-suggest="audio"><span data-icon="music"></span>Só o áudio em MP3</button>
+        <button data-suggest="playlist"><span data-icon="list"></span>Playlist inteira</button>
+        <button data-suggest="clip"><span data-icon="scissors"></span>Cortar um trecho</button>
+      </div>
+      <p class="disclaimer">Baixe apenas conteúdo que você tem direito de usar.</p>
+    </div>
+  </main>
+
+  <!-- ============ Painel da fila ============ -->
+  <aside class="queue" id="queuePanel" aria-hidden="true">
+    <div class="q-head">
+      <h2>Fila de downloads</h2>
+      <div class="spacer"></div>
+      <button class="ghost-btn small" id="clearFinished">Limpar concluídos</button>
+      <button class="icon-btn" id="queueClose" title="Fechar" data-icon="x"></button>
+    </div>
+    <div class="q-summary" id="queueSummary"></div>
+    <div class="q-list" id="queueList"></div>
+  </aside>
+</div>
+
+<!-- ============ Configurações ============ -->
+<div class="modal hidden" id="settingsModal" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Configurações</h2>
+      <button class="icon-btn" data-close data-icon="x"></button>
+    </div>
+    <div class="modal-body">
+      <nav class="tabs" id="settingsTabs">
+        <button data-tab="general" class="active">Geral</button>
+        <button data-tab="defaults">Padrões</button>
+        <button data-tab="extras">Extras</button>
+        <button data-tab="appearance">Aparência</button>
+        <button data-tab="engine">Motor</button>
+      </nav>
+      <div class="tab-panels">
+        <!-- Geral -->
+        <section data-panel="general" class="active">
+          <div class="field">
+            <label>Pasta de destino</label>
+            <div class="row">
+              <input type="text" id="s_download_dir" readonly>
+              <button class="ghost-btn" id="chooseDir">Escolher…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Nome do arquivo</label>
+            <input type="text" id="s_filename_template" spellcheck="false">
+            <small>Campos: <code>%(title)s</code> título · <code>%(uploader)s</code> canal · <code>%(upload_date>%Y-%m-%d)s</code> data · <code>%(id)s</code> ID</small>
+          </div>
+          <label class="check"><input type="checkbox" id="s_subfolder_playlist"> Criar subpasta com o nome da playlist</label>
+          <label class="check"><input type="checkbox" id="s_subfolder_channel"> Criar subpasta com o nome do canal</label>
+          <div class="field two">
+            <div>
+              <label>Downloads simultâneos</label>
+              <select id="s_concurrent"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+            </div>
+            <div>
+              <label>Limite de velocidade</label>
+              <input type="text" id="s_rate_limit" placeholder="sem limite (ex.: 5M)">
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="s_use_archive"> Pular vídeos já baixados antes (arquivo de registro)</label>
+          <div class="row gap"><button class="ghost-btn small" id="clearArchive">Limpar registro de baixados</button></div>
+          <label class="check"><input type="checkbox" id="s_notify"> Notificar quando a fila terminar</label>
+          <label class="check"><input type="checkbox" id="s_watch_clipboard"> Sugerir link copiado na área de transferência</label>
+        </section>
+
+        <!-- Padrões -->
+        <section data-panel="defaults">
+          <div class="field">
+            <label>Modo padrão</label>
+            <select id="s_default_mode"><option value="video">Vídeo</option><option value="audio">Áudio</option></select>
+          </div>
+          <div class="field two">
+            <div>
+              <label>Qualidade de vídeo</label>
+              <select id="s_default_video_quality">
+                <option value="best">Melhor disponível</option><option value="2160">4K (2160p)</option>
+                <option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option>
+                <option value="480">480p</option><option value="360">360p</option>
+              </select>
+            </div>
+            <div>
+              <label>Formato de vídeo</label>
+              <select id="s_default_container"><option value="mp4">MP4 (mais compatível)</option><option value="mkv">MKV</option></select>
+            </div>
+          </div>
+          <div class="field two">
+            <div>
+              <label>Formato de áudio</label>
+              <select id="s_default_audio_format">
+                <option value="mp3">MP3</option><option value="m4a">M4A (AAC)</option><option value="opus">OPUS</option>
+                <option value="flac">FLAC</option><option value="wav">WAV</option>
+              </select>
+            </div>
+            <div>
+              <label>Qualidade de áudio</label>
+              <select id="s_default_audio_quality">
+                <option value="320">320 kbps</option><option value="256">256 kbps</option>
+                <option value="192">192 kbps</option><option value="128">128 kbps</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Extras -->
+        <section data-panel="extras">
+          <h3>Metadados</h3>
+          <label class="check"><input type="checkbox" id="s_embed_thumbnail"> Incorporar capa (thumbnail)</label>
+          <label class="check"><input type="checkbox" id="s_embed_metadata"> Incorporar metadados (título, artista, data…)</label>
+          <label class="check"><input type="checkbox" id="s_embed_chapters"> Incorporar capítulos</label>
+          <h3>Legendas</h3>
+          <label class="check"><input type="checkbox" id="s_subtitles"> Baixar legendas por padrão</label>
+          <div class="field two">
+            <div>
+              <label>Idiomas</label>
+              <input type="text" id="s_subtitle_langs" placeholder="pt,en">
+            </div>
+            <div>
+              <label>Como salvar</label>
+              <select id="s_subtitle_mode"><option value="embed">Embutir no vídeo</option><option value="file">Arquivo .srt separado</option></select>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="s_subtitle_auto"> Incluir legendas automáticas (geradas pelo YouTube)</label>
+          <h3>SponsorBlock</h3>
+          <div class="field">
+            <select id="s_sponsorblock">
+              <option value="off">Desligado</option>
+              <option value="remove">Remover segmentos do arquivo</option>
+              <option value="mark">Marcar segmentos como capítulos</option>
+            </select>
+          </div>
+          <div class="chips-check" id="s_sponsorblock_categories"></div>
+        </section>
+
+        <!-- Aparência -->
+        <section data-panel="appearance">
+          <div class="field">
+            <label>Tema</label>
+            <div class="seg wide" id="themeSeg">
+              <button type="button" data-theme-opt="system">Sistema</button>
+              <button type="button" data-theme-opt="light">Claro</button>
+              <button type="button" data-theme-opt="dark">Escuro</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Motor -->
+        <section data-panel="engine">
+          <div class="info-grid" id="engineInfo"></div>
+          <div class="row gap">
+            <button class="primary-btn" id="checkUpdate">Verificar atualização do yt-dlp</button>
+            <button class="ghost-btn" id="resetEngine">Voltar ao motor embutido</button>
+          </div>
+          <p class="muted" id="updateStatus"></p>
+          <p class="muted small">O YouTube e os outros sites mudam com frequência. Se os downloads começarem a falhar, atualize o motor aqui. Não é preciso reinstalar o app.</p>
+          <div class="row gap"><button class="ghost-btn small" id="openLogs">Abrir pasta de logs</button>
+            <button class="ghost-btn small" id="resetSettings">Restaurar configurações padrão</button></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
