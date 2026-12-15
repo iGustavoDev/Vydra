@@ -103,6 +103,9 @@ def main():
     history.init()
     api = Api()
     debug = os.environ.get("VYDRA_DEBUG") == "1"
+    # Porta de depuração do WebView2 (DevTools Protocol), para testes automatizados da interface.
+    if os.environ.get("VYDRA_DEBUG_PORT", "").isdigit():
+        webview.settings["REMOTE_DEBUGGING_PORT"] = int(os.environ["VYDRA_DEBUG_PORT"])
 
     window = webview.create_window(
         "Vydra",

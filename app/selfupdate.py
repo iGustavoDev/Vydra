@@ -16,6 +16,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -36,8 +38,13 @@ UPDATE_DIR = paths.DATA_DIR / "update"
 STAGING_DIR = UPDATE_DIR / "staging"
 RESULT_FILE = UPDATE_DIR / "result.json"
 SCRIPT_FILE = UPDATE_DIR / "apply_update.ps1"
+SCRIPT_LOG = UPDATE_DIR / "apply_update.log"
 
-DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+# O script precisa de um console, ainda que oculto: com DETACHED_PROCESS o powershell.exe
+# sai na hora com código 0 sem executar nada. CREATE_NO_WINDOW dá um console invisível.
+CREATE_NO_WINDOW = 0x08000000
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000  # não morrer junto se o app estiver num "job" do Windows
 
 
 def _norm(v: str):
@@ -155,6 +162,7 @@ def download(progress=None) -> dict:
 
 
 # Script que roda com o app fechado. Só ASCII: o PowerShell 5.1 lê .ps1 sem BOM como ANSI.
+# -WindowStyle Maximized: sem ele o Start-Process força janela "normal" e ignora o maximized=True do app.
 _SCRIPT = r"""
 param([int]$AppPid, [string]$Source, [string]$Target, [string]$Exe, [string]$Version, [string]$Result)
 $ErrorActionPreference = 'Stop'
@@ -170,6 +178,8 @@ function Retry([scriptblock]$Action) {
     }
 }
 
+$launched = $false
+Write-Log "script iniciado (versao $Version)"
 try {
     Write-Log "aguardando o processo $AppPid fechar"
     try { Wait-Process -Id $AppPid -Timeout 60 -ErrorAction Stop } catch { }
@@ -189,16 +199,21 @@ try {
     }
     Write-Result $true ''
     Write-Log "abrindo a versao nova"
-    Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target
-    Retry { Remove-Item -LiteralPath $backup -Recurse -Force }
-    Remove-Item -LiteralPath (Split-Path $Source) -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Log "concluido"
+    Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target -WindowStyle Maximized
+    $launched = $true
 } catch {
     Write-Log "erro: $_"
     Write-Result $false "$_"
     $exePath = Join-Path $Target $Exe
-    if (Test-Path -LiteralPath $exePath) { Start-Process -FilePath $exePath -WorkingDirectory $Target }
+    if (-not $launched -and (Test-Path -LiteralPath $exePath)) { Start-Process -FilePath $exePath -WorkingDirectory $Target -WindowStyle Maximized }
+    exit 1
 }
+
+# Limpeza: a atualizacao ja deu certo, entao falhas aqui nao contam como erro.
+# O que sobrar o proprio app apaga na proxima abertura (selfupdate.cleanup_leftovers).
+try { Retry { Remove-Item -LiteralPath $backup -Recurse -Force } } catch { Write-Log "backup nao apagado agora: $_" }
+Remove-Item -LiteralPath (Split-Path $Source) -Recurse -Force -ErrorAction SilentlyContinue
+Write-Log "concluido"
 """
 
 
@@ -211,6 +226,7 @@ def install(version: str):
     if not (source / "Vydra.exe").is_file():
         raise RuntimeError("A nova versão não foi baixada. Tente de novo.")
     RESULT_FILE.unlink(missing_ok=True)
+    SCRIPT_LOG.unlink(missing_ok=True)
     SCRIPT_FILE.write_text(_SCRIPT, encoding="utf-8-sig")
     exe = Path(sys.executable)
     args = [
@@ -220,16 +236,48 @@ def install(version: str):
         "-Exe", exe.name, "-Version", version, "-Result", str(RESULT_FILE),
     ]
     log.info("iniciando a troca para a versão %s", version)
-    subprocess.Popen(args, cwd=str(UPDATE_DIR), creationflags=DETACHED, close_fds=True)  # noqa: S603
+    flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    try:
+        proc = subprocess.Popen(args, cwd=str(UPDATE_DIR), creationflags=flags | CREATE_BREAKAWAY_FROM_JOB,  # noqa: S603
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:  # o job do Windows não permite sair dele: inicia normalmente
+        proc = subprocess.Popen(args, cwd=str(UPDATE_DIR), creationflags=flags,  # noqa: S603
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Só deixa o app fechar quando o script confirmou que começou (primeira linha do log).
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if SCRIPT_LOG.exists():
+            return
+        if proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    proc.kill()
+    raise RuntimeError("O instalador da atualização não conseguiu iniciar. O Vydra continua na versão atual.")
+
+
+def cleanup_leftovers():
+    """Apaga sobras de atualizações anteriores (backup da versão antiga e pasta temporária).
+
+    Roda em segundo plano na abertura: se o script não conseguiu apagar o backup na hora
+    (antivírus segurando um arquivo, por exemplo), ele sai daqui na próxima vez.
+    """
+    def work():
+        if not paths.FROZEN:
+            return
+        shutil.rmtree(STAGING_DIR, ignore_errors=True)
+        old = paths.EXE_DIR.with_name(paths.EXE_DIR.name + ".old")
+        if old.is_dir():
+            shutil.rmtree(old, ignore_errors=True)
+            log.info("backup de versão anterior removido: %s", old)
+    threading.Thread(target=work, name="update-cleanup", daemon=True).start()
 
 
 def pop_result() -> dict | None:
-    """Resultado da última atualização (lido uma vez, na abertura seguinte)."""
+    """Resultado da última atualização (lido uma vez, na abertura seguinte) + limpeza de sobras."""
+    cleanup_leftovers()
     try:
         data = json.loads(RESULT_FILE.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return None
     RESULT_FILE.unlink(missing_ok=True)
-    if data.get("ok"):
-        shutil.rmtree(STAGING_DIR, ignore_errors=True)
     return data

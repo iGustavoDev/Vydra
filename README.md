@@ -8,7 +8,7 @@ A interface é limpa, no estilo das ferramentas de IA: basta colar o link.
 
 - **Download:** baixe o `.zip` da [última release](https://github.com/iGustavoDev/Vydra/releases/latest), descompacte e abra `Vydra.exe`.
 - **Executável portátil (build local):** abra `dist\Vydra\Vydra.exe`, ou descompacte `dist\Vydra-portable.zip` em qualquer PC com Windows 10/11. Não precisa instalar nada.
-- **Pelo código:** rode `pip install -r requirements.txt` e depois `python main.py`. Defina `VYDRA_DEBUG=1` para abrir o DevTools.
+- **Pelo código:** rode `pip install -r requirements.txt` e depois `python main.py`. Defina `VYDRA_DEBUG=1` para abrir o DevTools, ou `VYDRA_DEBUG_PORT=9333` para expor a porta de depuração do WebView2 (testes automatizados).
 - **Gerar o .exe:** rode `.\build.ps1`. Ele copia ffmpeg, ffprobe e deno do PATH para `bin\`.
 - **Publicar uma versão:** rode `git tag v1.0.0` e depois `git push --tags`. O GitHub Actions gera o `.zip` e cria a Release.
 
