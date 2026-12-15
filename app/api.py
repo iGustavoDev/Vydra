@@ -40,6 +40,7 @@ class Api:
             "app_version": selfupdate.current_version(),
             "update_result": selfupdate.pop_result(),
             "engine_source": engine.engine_source(),
+            "engine_pending": engine.pending_version(),
             "ffmpeg": engine.ffmpeg_location(),
             "js_runtime": next(iter(engine.js_runtimes()), None),
             "data_dir": str(paths.DATA_DIR),
@@ -160,6 +161,10 @@ class Api:
             return _ok(updater.update())
         except Exception as e:  # noqa: BLE001
             return _err(f"Falha ao atualizar: {e}")
+
+    def auto_update_engine(self):
+        """Chamado pela interface logo depois de abrir; roda em segundo plano (thread do pywebview)."""
+        return _ok(updater.auto_update())
 
     def reset_engine(self):
         updater.reset()

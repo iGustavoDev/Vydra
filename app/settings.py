@@ -30,6 +30,7 @@ DEFAULTS = {
     "notify": True,
     "watch_clipboard": True,
     "auto_check_updates": True,       # procura versão nova do Vydra ao abrir
+    "auto_update_engine": True,       # baixa sozinho o yt-dlp novo (vale na abertura seguinte)
 }
 
 _lock = threading.Lock()

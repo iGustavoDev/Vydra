@@ -106,8 +106,10 @@ Você não precisa voltar a esta página. Quando sai uma versão nova:
 
 Se algo der errado no meio, a versão anterior volta para o lugar automaticamente. As suas configurações e o histórico não são afetados.
 
+O **motor de download** (yt-dlp) também se atualiza sozinho: uma vez por dia o Vydra procura uma versão nova e baixa em segundo plano. Ela passa a valer na próxima vez que você abrir o app.
+
 > [!TIP]
-> Os sites mudam com frequência. Se os downloads começarem a falhar antes de sair uma versão nova do Vydra, atualize o **motor de download** em **Configurações → Motor**.
+> Os sites mudam com frequência. Se os downloads começarem a falhar, abra **Configurações → Motor** e clique em **Verificar atualização do yt-dlp** para atualizar na hora.
 
 ---
 
@@ -201,7 +203,7 @@ O GitHub Actions ([`release.yml`](.github/workflows/release.yml)) gera o build n
 | `app/options.py` | Converte as escolhas da interface em opções do yt-dlp |
 | `app/queue_manager.py` | Fila, progresso, pausar e cancelar |
 | `app/engine.py` | Carrega o yt-dlp e localiza ffmpeg e deno |
-| `app/updater.py` | Atualiza o motor yt-dlp |
+| `app/updater.py` | Atualiza o motor yt-dlp (sozinho, uma vez por dia, ou pelo botão) |
 | `app/selfupdate.py` | Atualiza o próprio Vydra a partir das Releases, baixando só o que mudou |
 | `app/version.py` | Versão do app (gravada pelo workflow a partir da tag) |
 | `app/settings.py`, `app/history.py` | Configurações em JSON e histórico em SQLite |

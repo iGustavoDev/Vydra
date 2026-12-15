@@ -822,7 +822,7 @@ $('#newBtn').addEventListener('click', () => {
 const SETTING_KEYS = ['download_dir', 'filename_template', 'subfolder_playlist', 'subfolder_channel', 'concurrent', 'rate_limit',
   'use_archive', 'notify', 'watch_clipboard', 'default_mode', 'default_video_quality', 'default_container', 'default_audio_format',
   'default_audio_quality', 'embed_thumbnail', 'embed_metadata', 'embed_chapters', 'subtitles', 'subtitle_langs', 'subtitle_mode',
-  'subtitle_auto', 'sponsorblock', 'auto_check_updates'];
+  'subtitle_auto', 'sponsorblock', 'auto_check_updates', 'auto_update_engine'];
 
 function fillSettings() {
   const s = state.settings;
@@ -897,7 +897,7 @@ document.addEventListener('keydown', e => {
 function renderEngineInfo() {
   const i = state.info;
   $('#engineInfo').innerHTML = `
-    <dt>yt-dlp</dt><dd>${esc(i.version || '?')} <span class="muted">(${esc(i.engine_source || '')})</span></dd>
+    <dt>yt-dlp</dt><dd>${esc(i.version || '?')} <span class="muted">(${esc(i.engine_source || '')})</span>${i.engine_pending ? `<br><span class="ok-txt" style="word-break: normal">${esc(i.engine_pending)} já baixado: vale na próxima abertura</span>` : ''}</dd>
     <dt>FFmpeg</dt><dd>${i.ffmpeg ? `<span class="ok-txt">encontrado</span> <span class="muted">${esc(i.ffmpeg)}</span>` : '<span class="err-txt">não encontrado: juntar vídeo e áudio e converter não vai funcionar</span>'}</dd>
     <dt>Runtime JavaScript</dt><dd>${i.js_runtime ? `<span class="ok-txt">${esc(i.js_runtime)}</span>` : '<span class="err-txt">nenhum (instale o Deno para liberar todos os formatos)</span>'}</dd>
     <dt>Pasta de dados</dt><dd class="muted">${esc(i.data_dir || '')}</dd>`;
@@ -907,13 +907,19 @@ $('#checkUpdate').addEventListener('click', async () => {
   btn.disabled = true; st.textContent = 'Verificando…';
   try {
     const r = await call('check_update');
-    if (!r.update_available) { st.innerHTML = `<span class="ok-txt">Você já está na versão mais recente (${esc(r.current)}).</span>`; return; }
+    if (!r.update_available) {
+      st.innerHTML = r.pending
+        ? `<span class="ok-txt">A versão ${esc(r.pending)} já foi baixada.</span> Ela passa a valer na próxima vez que você abrir o Vydra.`
+        : `<span class="ok-txt">Você já está na versão mais recente (${esc(r.current)}).</span>`;
+      return;
+    }
     st.innerHTML = `Nova versão disponível: <strong>${esc(r.latest)}</strong> (atual ${esc(r.current)}). <button class="ghost-btn small outline" id="doUpdate">Atualizar agora</button>`;
     $('#doUpdate').onclick = async () => {
       st.textContent = 'Baixando a nova versão…';
       try {
         const u = await call('update_engine');
-        st.innerHTML = `<span class="ok-txt">Motor atualizado para ${esc(u.installed)}.</span> Feche e abra o app para usar a nova versão.`;
+        st.innerHTML = `<span class="ok-txt">Motor ${esc(u.installed)} baixado.</span> Feche e abra o Vydra para usar a nova versão.`;
+        state.info.engine_pending = u.installed; renderEngineInfo();
       } catch (e) { st.innerHTML = `<span class="err-txt">${esc(e.message)}</span>`; }
     };
   } catch (e) {
@@ -923,6 +929,7 @@ $('#checkUpdate').addEventListener('click', async () => {
 $('#resetEngine').addEventListener('click', async () => {
   await call('reset_engine');
   $('#updateStatus').textContent = 'Pronto. Na próxima abertura o app usa o motor embutido.';
+  state.info.engine_pending = null; renderEngineInfo();
 });
 
 /* ------------------------------------------------------------------ atualização do Vydra */
@@ -1010,6 +1017,17 @@ $('#checkAppUpdate').addEventListener('click', () => checkAppUpdate());
 $('#updateBannerGo').addEventListener('click', () => { openSettings(); selectTab('updates'); });
 $('#updateBannerClose').addEventListener('click', () => { state.bannerDismissed = true; showUpdateBanner(); });
 
+/* Motor yt-dlp: verificação automática (no máximo 1x por dia, controlado no Python). */
+async function autoUpdateEngine() {
+  try {
+    const r = await call('auto_update_engine');
+    if (!r) return;
+    state.info.engine_pending = r.installed;
+    renderEngineInfo();
+    toast(`Motor de download atualizado (${r.installed}). Ele passa a valer na próxima vez que você abrir o Vydra.`, 'ok');
+  } catch (e) { /* silencioso: tenta de novo amanhã */ }
+}
+
 /* ------------------------------------------------------------------ eventos do Python */
 window.__onEvent = (name, p) => {
   switch (name) {
@@ -1052,6 +1070,7 @@ async function init() {
     if (ur && ur.ok) toast(`Vydra atualizado para a versão ${ur.version}.`, 'ok');
     else if (ur) toast(`A atualização falhou e a versão anterior foi mantida: ${ur.message}`, 'err');
     if (s.settings.auto_check_updates) setTimeout(() => checkAppUpdate(true), 2500);
+    if (s.settings.auto_update_engine) setTimeout(autoUpdateEngine, 4000);
   } catch (e) {
     toast(`Falha ao iniciar: ${e.message}`, 'err');
   }
