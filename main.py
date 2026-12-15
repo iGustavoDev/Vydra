@@ -35,6 +35,27 @@ def clean_temp(max_age_days=7):
             pass
 
 
+def unblock_bundled_dlls():
+    """Remove a marca "baixado da internet" (Mark of the Web) das DLLs do próprio pacote.
+
+    Ao extrair pelo Explorer um .zip baixado no navegador, o Windows marca todos os arquivos.
+    O .NET Framework recusa carregar DLLs marcadas, e a janela (pywebview → pythonnet →
+    Python.Runtime.dll) não abre. O Python em si não liga para a marca, então dá tempo de
+    removê-la aqui, antes de importar o webview.
+    """
+    if not paths.FROZEN:
+        return
+    removed = 0
+    for dll in paths.RESOURCE_DIR.rglob("*.dll"):
+        try:
+            os.remove(f"{dll}:Zone.Identifier")
+            removed += 1
+        except OSError:  # sem marca (o caso normal) ou sem permissão
+            pass
+    if removed:
+        logging.getLogger(__name__).info("marca de internet removida de %d DLLs", removed)
+
+
 def selftest(out_dir: str, url: str = "https://www.youtube.com/watch?v=jNQXAC9IVRw") -> int:
     """Diagnóstico sem janela: analisa e baixa um vídeo em MP3. Uso: Vydra.exe --selftest <pasta> [link]"""
     import json
@@ -73,6 +94,7 @@ def main():
     clean_temp()
     if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
         sys.exit(selftest(*sys.argv[2:4]))
+    unblock_bundled_dlls()
     import webview
 
     from app import events, history
