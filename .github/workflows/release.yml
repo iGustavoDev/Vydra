@@ -3,6 +3,11 @@
 # - Tag "v*" (ex.: git tag v1.0.0 && git push --tags): build + Release com o .zip.
 # - Execução manual (aba Actions → Build e Release → Run workflow): só o build,
 #   e o .zip fica disponível como artefato da execução, sem criar Release.
+#
+# Ferramentas (ffmpeg, ffprobe, deno) com versão fixa: ficam numa Release própria, marcada como
+# pré-lançamento (TOOLS_TAG). Assim a pasta bin\ é idêntica entre versões e a atualização
+# parcial do app não precisa baixá-la de novo. Para atualizar as ferramentas, troque TOOLS_TAG
+# (ex.: tools-2) e, se quiser, DENO_VERSION: o próximo build monta e publica o pacote novo.
 name: Build e Release
 
 on:
@@ -12,6 +17,11 @@ on:
 
 permissions:
   contents: write
+
+env:
+  TOOLS_TAG: tools-1
+  TOOLS_ASSET: vydra-tools-win64.zip
+  DENO_VERSION: 2.7.14
 
 jobs:
   build:
@@ -27,19 +37,41 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Instalar deno
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Instalar ffmpeg e ffprobe (builds do yt-dlp)
+      - name: Ferramentas fixas (ffmpeg, ffprobe, deno)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $url = 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
-          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\ffmpeg.zip"
-          Expand-Archive "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg"
-          $bin = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
-          # Coloca na frente do PATH para não usar outro ffmpeg que exista na imagem do runner
-          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $tools = "$env:RUNNER_TEMP\tools"
+          $zip = "$env:RUNNER_TEMP\$env:TOOLS_ASSET"
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          gh release download $env:TOOLS_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:TOOLS_ASSET --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Usando as ferramentas de $env:TOOLS_TAG"
+            Expand-Archive $zip -DestinationPath $tools
+          } else {
+            # Primeira vez com este TOOLS_TAG: monta o pacote e publica para os próximos builds.
+            Write-Host "Montando as ferramentas de $env:TOOLS_TAG"
+            $global:LASTEXITCODE = 0
+            $ff = 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+            Invoke-WebRequest $ff -OutFile "$env:RUNNER_TEMP\ffmpeg.zip"
+            Expand-Archive "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg"
+            foreach ($exe in 'ffmpeg.exe', 'ffprobe.exe') {
+              Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter $exe | Select-Object -First 1 | Copy-Item -Destination $tools
+            }
+            $deno = "https://github.com/denoland/deno/releases/download/v$env:DENO_VERSION/deno-x86_64-pc-windows-msvc.zip"
+            Invoke-WebRequest $deno -OutFile "$env:RUNNER_TEMP\deno.zip"
+            Expand-Archive "$env:RUNNER_TEMP\deno.zip" -DestinationPath $tools
+            Compress-Archive -Path "$tools\*" -DestinationPath $zip -CompressionLevel Optimal
+            gh release create $env:TOOLS_TAG $zip --repo $env:GITHUB_REPOSITORY --prerelease --latest=false `
+              --title "Ferramentas ($env:TOOLS_TAG)" `
+              --notes "ffmpeg/ffprobe (yt-dlp FFmpeg-Builds) e deno $env:DENO_VERSION usados nos builds do Vydra. Não é uma versão do app."
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar as ferramentas' }
+          }
+          foreach ($exe in 'ffmpeg.exe', 'ffprobe.exe', 'deno.exe') {
+            if (-not (Test-Path "$tools\$exe")) { throw "Ferramenta ausente: $exe" }
+          }
+          # Na frente do PATH: o build.ps1 copia daqui, e não de outra versão que exista no runner
+          $tools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Gravar a versão no app
         if: github.ref_type == 'tag'
@@ -57,23 +89,38 @@ jobs:
             if (-not (Test-Path "dist\$exe")) { throw "Faltando no pacote: dist\$exe" }
           }
 
-      - name: Nomear o .zip
+      - name: Nomear o .zip e gerar o manifest.json
         id: zip
         run: |
           $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
           $name = "Vydra-$ver-windows-x64.zip"
           Move-Item 'dist\Vydra-portable.zip' "dist\$name"
+          # SHA-256 de cada arquivo: a atualização parcial confere com ele cada arquivo que baixar
+          $manifest = "Vydra-$ver-manifest.json"
+          $root = (Resolve-Path 'dist\Vydra').Path
+          $files = [ordered]@{}
+          Get-ChildItem $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            $files[$rel] = [ordered]@{ size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() }
+          }
+          [ordered]@{ version = $ver; files = $files } | ConvertTo-Json -Depth 4 -Compress | Set-Content "dist\$manifest" -Encoding utf8NoBOM
+          Write-Host "$($files.Count) arquivos no manifest"
           "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "manifest=$manifest" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.zip.outputs.name }}
-          path: dist/${{ steps.zip.outputs.name }}
+          path: |
+            dist/${{ steps.zip.outputs.name }}
+            dist/${{ steps.zip.outputs.manifest }}
           compression-level: 0
 
       - name: Publicar Release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/${{ steps.zip.outputs.name }}
+          files: |
+            dist/${{ steps.zip.outputs.name }}
+            dist/${{ steps.zip.outputs.manifest }}
           generate_release_notes: true

@@ -2,7 +2,9 @@
 
 Fluxo:
 1. check()    consulta a última Release e compara com a versão do app;
-2. download() baixa o .zip, confere o SHA-256 publicado pelo GitHub e extrai numa pasta temporária;
+2. download() monta a versão nova numa pasta temporária. Primeiro tenta baixar só os arquivos
+              que mudaram (lendo trechos do .zip com HTTP Range); se não der, baixa o .zip
+              inteiro e confere o SHA-256 publicado pelo GitHub;
 3. install()  grava um script PowerShell que espera o app fechar, troca a pasta do app pela nova
               (guardando a antiga como backup), abre a versão nova e apaga o backup.
               Se algo falhar, a pasta antiga volta para o lugar e o app antigo é aberto de novo.
@@ -21,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 from . import paths
@@ -33,6 +36,7 @@ API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 UA = {"User-Agent": "Vydra-desktop", "Accept": "application/vnd.github+json"}
 ASSET_RE = re.compile(r"^Vydra-.+-windows-x64\.zip$")
+MANIFEST_RE = re.compile(r"^Vydra-.+-manifest\.json$")
 
 UPDATE_DIR = paths.DATA_DIR / "update"
 STAGING_DIR = UPDATE_DIR / "staging"
@@ -100,14 +104,25 @@ def check() -> dict:
     cur, new = _norm(__version__), _norm(latest)
     asset = _asset(release)
     available = bool(cur and new and new > cur and asset)
+    blocker = install_blocker() if available else None
+    size = asset.get("size") if asset else None
+    if available and not blocker:
+        try:  # tamanho real do download, se der para baixar só o que mudou
+            with _RemoteFile(asset["browser_download_url"], asset["size"]) as rf:
+                plan = _plan(rf, paths.EXE_DIR)
+            if plan:
+                size = plan["bytes"]
+        except Exception as e:  # noqa: BLE001 — sem plano, mostra o tamanho do pacote inteiro
+            log.info("plano de atualização parcial indisponível: %s", e)
     return {
         "current": __version__,
         "latest": latest,
         "update_available": available,
         "notes": (release.get("body") or "").strip()[:4000],
         "page": release.get("html_url") or RELEASES_URL,
-        "size": asset.get("size") if asset else None,
-        "blocker": install_blocker() if available else None,
+        "size": size,
+        "full_size": asset.get("size") if asset else None,
+        "blocker": blocker,
     }
 
 
@@ -121,20 +136,195 @@ def _safe_extract(zip_path: Path, dest: Path):
         z.extractall(dest)
 
 
-def download(progress=None) -> dict:
-    """Baixa e prepara a nova versão. progress(stage, done, total) informa o andamento."""
-    progress = progress or (lambda *a: None)
-    release = _latest_release()
-    asset = _asset(release)
-    if not asset:
-        raise RuntimeError("A versão mais recente não tem o pacote para Windows.")
-    latest = (release.get("tag_name") or "").lstrip("v")
+# ------------------------------------------------------------------ atualização parcial
+# O .zip da Release tem no final um índice (central directory) com nome, tamanho e CRC32 de
+# cada arquivo. Lendo só esse índice com requisições HTTP Range, dá para comparar com a
+# instalação atual e baixar apenas os trechos do .zip com os arquivos que mudaram.
 
-    shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+PARTIAL_MAX_RATIO = 0.6       # acima disso, baixar o pacote inteiro compensa mais
+MERGE_GAP = 1 << 20           # trechos separados por menos que isso viram uma requisição só
+GROUP_MAX = 32 << 20          # limite de memória por requisição agrupada
+TAIL_PREFETCH = 512 << 10     # o índice costuma caber no último meio MB
+
+
+class _RemoteFile:
+    """Arquivo remoto somente leitura, com seek, lido por HTTP Range (o suficiente para o zipfile)."""
+
+    def __init__(self, url: str, size: int):
+        self.url, self.size, self.pos = url, size, 0
+        self.segments: list[tuple[int, bytes]] = []
+        self.requests = 0
+        self.prefetch(max(0, size - TAIL_PREFETCH), size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.segments.clear()
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=0):
+        self.pos = {0: offset, 1: self.pos + offset, 2: self.size + offset}[whence]
+        return self.pos
+
+    def _open(self, start: int, end: int):
+        req = urllib.request.Request(self.url, headers={**UA, "Accept": "*/*", "Range": f"bytes={start}-{end - 1}"})
+        r = urllib.request.urlopen(req, timeout=60)  # noqa: S310 — URL da Release no GitHub
+        if r.status != 206:
+            r.close()
+            raise RuntimeError("o servidor não aceitou download parcial")
+        self.requests += 1
+        return r
+
+    def prefetch(self, start: int, end: int, on_bytes=None):
+        """Baixa [start, end) e guarda na memória para as leituras seguintes."""
+        buf = bytearray()
+        with self._open(start, end) as r:
+            while chunk := r.read(1 << 18):
+                buf += chunk
+                if on_bytes:
+                    on_bytes(len(chunk))
+        if len(buf) != end - start:
+            raise RuntimeError("download parcial incompleto")
+        self.segments.append((start, bytes(buf)))
+
+    def drop(self, start: int):
+        self.segments = [s for s in self.segments if s[0] != start]
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self.pos
+        n = min(n, self.size - self.pos)
+        if n <= 0:
+            return b""
+        for start, data in self.segments:
+            if start <= self.pos and self.pos + n <= start + len(data):
+                out = data[self.pos - start:self.pos - start + n]
+                self.pos += n
+                return out
+        with self._open(self.pos, self.pos + n) as r:  # leitura avulsa (rara)
+            out = r.read()
+        self.pos += len(out)
+        return out
+
+
+def _rel(name: str) -> str | None:
+    """'Vydra/_internal/x.dll' → '_internal/x.dll' (None para pastas e nomes estranhos)."""
+    name = name.replace("\\", "/")
+    if name.endswith("/") or not name.startswith("Vydra/"):
+        return None
+    rel = name[len("Vydra/"):]
+    if not rel or rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
+        raise RuntimeError(f"Arquivo suspeito no pacote: {name}")
+    return rel
+
+
+def _crc32(path: Path) -> int:
+    crc = 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            crc = zlib.crc32(chunk, crc)
+    return crc
+
+
+def _plan(rf: _RemoteFile, install_dir: Path) -> dict | None:
+    """Compara o índice do .zip remoto com a instalação. None = baixar o pacote inteiro."""
+    if not (install_dir / "Vydra.exe").is_file():
+        return None
+    zf = zipfile.ZipFile(rf)
+    infos = sorted(zf.infolist(), key=lambda i: i.header_offset)
+    files, changed = [], []
+    for idx, info in enumerate(infos):
+        rel = _rel(info.filename)
+        if rel is None:
+            continue
+        local = install_dir / rel
+        same = local.is_file() and local.stat().st_size == info.file_size and _crc32(local) == info.CRC
+        nxt = infos[idx + 1].header_offset if idx + 1 < len(infos) else zf.start_dir
+        files.append((rel, info, same))
+        if not same:
+            changed.append((info.header_offset, nxt))
+    if not files or not any(r == "Vydra.exe" for r, _, _ in files):
+        raise RuntimeError("Pacote inválido: Vydra.exe não encontrado.")
+    groups: list[list[int]] = []
+    for start, end in changed:
+        if groups and start - groups[-1][1] <= MERGE_GAP and end - groups[-1][0] <= GROUP_MAX:
+            groups[-1][1] = end
+        else:
+            groups.append([start, end])
+    total = sum(e - s for s, e in groups)
+    if total > PARTIAL_MAX_RATIO * rf.size:
+        return None
+    return {"zip": zf, "files": files, "groups": groups, "bytes": total,
+            "changed": sum(1 for *_, same in files if not same)}
+
+
+def _load_manifest(release: dict) -> dict | None:
+    """Lista com o SHA-256 de cada arquivo, publicada pelo workflow (versões antigas não têm)."""
+    asset = next((a for a in release.get("assets", []) if MANIFEST_RE.match(a.get("name", ""))), None)
+    if not asset:
+        return None
+    with _get(asset["browser_download_url"], timeout=30) as r:
+        raw = r.read()
+    expected = (asset.get("digest") or "").removeprefix("sha256:").lower()
+    if expected and hashlib.sha256(raw).hexdigest() != expected:
+        raise RuntimeError("manifest.json não confere com o publicado")
+    return json.loads(raw.decode("utf-8-sig"))["files"]
+
+
+def _download_partial(release: dict, asset: dict, install_dir: Path, progress) -> dict | None:
+    """Monta a versão nova em STAGING_DIR baixando só o que mudou. None = usar o pacote inteiro."""
+    with _RemoteFile(asset["browser_download_url"], asset["size"]) as rf:
+        plan = _plan(rf, install_dir)
+        if plan is None:
+            return None
+        manifest = _load_manifest(release)
+        by_offset = {info.header_offset: (rel, info) for rel, info, same in plan["files"] if not same}
+        offsets = sorted(by_offset)
+        dest_root = STAGING_DIR / "Vydra"
+        done = 0
+
+        def on_bytes(n):
+            nonlocal done
+            done += n
+            progress("download", done, plan["bytes"])
+
+        progress("download", 0, plan["bytes"])
+        for start, end in plan["groups"]:
+            rf.prefetch(start, end, on_bytes)
+            for off in (o for o in offsets if start <= o < end):
+                rel, info = by_offset[off]
+                dest = dest_root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                sha = hashlib.sha256()
+                with plan["zip"].open(info) as src, open(dest, "wb") as out:  # o zipfile confere o CRC32
+                    while chunk := src.read(1 << 20):
+                        out.write(chunk)
+                        sha.update(chunk)
+                want = (manifest or {}).get(rel, {}).get("sha256")
+                if manifest is not None and sha.hexdigest() != want:
+                    raise RuntimeError(f"{rel} não confere com o manifest.json (SHA-256)")
+            rf.drop(start)
+
+        progress("extract", 0, 0)  # copia o que não mudou da instalação atual
+        for rel, _info, same in plan["files"]:
+            if same:
+                dest = dest_root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(install_dir / rel, dest)
+        log.info("atualização parcial: %d de %d arquivos, %.1f MB em %d requisições",
+                 plan["changed"], len(plan["files"]), plan["bytes"] / 1e6, rf.requests)
+        return {"mode": "partial", "bytes": plan["bytes"], "changed": plan["changed"]}
+
+
+def _download_full(asset: dict, progress) -> dict:
     zip_path = UPDATE_DIR / asset["name"]
     part = zip_path.with_name(zip_path.name + ".part")
-
     total, done, sha = asset.get("size") or 0, 0, hashlib.sha256()
     with _get(asset["browser_download_url"], timeout=60) as r, open(part, "wb") as f:
         total = int(r.headers.get("Content-Length") or total)
@@ -155,10 +345,37 @@ def download(progress=None) -> dict:
     progress("extract", 0, 0)
     _safe_extract(zip_path, STAGING_DIR)
     zip_path.unlink(missing_ok=True)
-    new_app = STAGING_DIR / "Vydra"
-    if not (new_app / "Vydra.exe").is_file():
+    return {"mode": "full", "bytes": total}
+
+
+def download(progress=None, install_dir: Path | None = None) -> dict:
+    """Baixa e prepara a nova versão em STAGING_DIR. progress(stage, done, total) informa o andamento.
+
+    Tenta primeiro baixar só os arquivos que mudaram; se não der (ou não compensar), baixa o
+    pacote inteiro.
+    """
+    progress = progress or (lambda *a: None)
+    install_dir = install_dir or paths.EXE_DIR
+    release = _latest_release()
+    asset = _asset(release)
+    if not asset:
+        raise RuntimeError("A versão mais recente não tem o pacote para Windows.")
+    latest = (release.get("tag_name") or "").lstrip("v")
+
+    shutil.rmtree(UPDATE_DIR, ignore_errors=True)
+    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+    info = None
+    try:
+        info = _download_partial(release, asset, install_dir, progress)
+    except Exception as e:  # noqa: BLE001 — qualquer falha aqui cai no pacote inteiro
+        log.warning("atualização parcial falhou, baixando o pacote inteiro: %s", e)
+        shutil.rmtree(STAGING_DIR, ignore_errors=True)
+    if info is None:
+        info = _download_full(asset, progress)
+
+    if not (STAGING_DIR / "Vydra" / "Vydra.exe").is_file():
         raise RuntimeError("Pacote inválido: Vydra.exe não encontrado.")
-    return {"version": latest, "ready": True}
+    return {"version": latest, "ready": True, **info}
 
 
 # Script que roda com o app fechado. Só ASCII: o PowerShell 5.1 lê .ps1 sem BOM como ANSI.

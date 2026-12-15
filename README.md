@@ -11,6 +11,7 @@ A interface é limpa, no estilo das ferramentas de IA: basta colar o link.
 - **Pelo código:** rode `pip install -r requirements.txt` e depois `python main.py`. Defina `VYDRA_DEBUG=1` para abrir o DevTools, ou `VYDRA_DEBUG_PORT=9333` para expor a porta de depuração do WebView2 (testes automatizados).
 - **Gerar o .exe:** rode `.\build.ps1`. Ele copia ffmpeg, ffprobe e deno do PATH para `bin\`.
 - **Publicar uma versão:** rode `git tag v1.0.0` e depois `git push --tags`. O GitHub Actions gera o `.zip` e cria a Release.
+- **Ferramentas (ffmpeg, ffprobe, deno):** têm versão fixa, guardada na Release `tools-N` (pré-lançamento). Para atualizá-las, troque `TOOLS_TAG` (e, se quiser, `DENO_VERSION`) em `.github/workflows/release.yml`.
 
 ## Recursos
 
@@ -28,7 +29,7 @@ A interface é limpa, no estilo das ferramentas de IA: basta colar o link.
 - **Fila:** downloads em paralelo (1 a 4), com progresso, velocidade e tempo restante. Dá para pausar, retomar, cancelar e tentar de novo.
 - **Histórico:** fica na barra lateral, com busca, "abrir", "mostrar na pasta" e "baixar novamente".
 - **Configurações:** pasta, modelo de nome, padrões, limite de velocidade, arquivo de registro e tema claro, escuro ou do sistema.
-- **Atualização do próprio Vydra pelo app:** ao abrir, ele avisa se há versão nova (ou verifique em Configurações → Atualizações). Um clique baixa, confere e instala, e o app reabre já atualizado.
+- **Atualização do próprio Vydra pelo app:** ao abrir, ele avisa se há versão nova (ou verifique em Configurações → Atualizações). Um clique baixa, confere e instala, e o app reabre já atualizado. Só os arquivos que mudaram são baixados (em geral ~13 MB em vez do pacote inteiro).
 - **Atualização do motor yt-dlp pelo app**, em Configurações → Motor, sem reinstalar.
 
 ## Estrutura
