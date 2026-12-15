@@ -86,9 +86,10 @@ def main():
         "Vydra",
         url=str(paths.WEB_DIR / "index.html"),
         js_api=api,
-        width=1200,
+        width=1200,  # tamanho ao sair do modo maximizado
         height=800,
         min_size=(820, 580),
+        maximized=True,
         background_color="#1f1f1e",
         text_select=False,
     )
