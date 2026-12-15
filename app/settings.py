@@ -29,6 +29,7 @@ DEFAULTS = {
     "theme": "system",                # system | light | dark
     "notify": True,
     "watch_clipboard": True,
+    "auto_check_updates": True,       # procura versão nova do Vydra ao abrir
 }
 
 _lock = threading.Lock()

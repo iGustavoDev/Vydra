@@ -41,6 +41,13 @@ jobs:
           # Coloca na frente do PATH para não usar outro ffmpeg que exista na imagem do runner
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Gravar a versão no app
+        if: github.ref_type == 'tag'
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag fora do padrão vX.Y.Z: $env:GITHUB_REF_NAME" }
+          "__version__ = `"$($Matches[1])`"" | Set-Content app/version.py -Encoding utf8
+          Get-Content app/version.py
+
       - name: Gerar o executável
         run: .\build.ps1
 

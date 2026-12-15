@@ -49,6 +49,12 @@
       </button>
     </header>
 
+    <div class="update-banner hidden" id="updateBanner">
+      <span class="ub-ico" data-icon="download"></span><span class="ub-text" id="updateBannerText"></span>
+      <button class="ghost-btn small outline" id="updateBannerGo">Ver e atualizar</button>
+      <button class="icon-btn" id="updateBannerClose" title="Agora não" data-icon="x"></button>
+    </div>
+
     <div class="scroll" id="scroll">
       <section class="hero" id="hero">
         <h1 id="greeting">O que vamos baixar hoje?</h1>
@@ -106,6 +112,7 @@
         <button data-tab="defaults">Padrões</button>
         <button data-tab="extras">Extras</button>
         <button data-tab="appearance">Aparência</button>
+        <button data-tab="updates">Atualizações</button>
         <button data-tab="engine">Motor</button>
       </nav>
       <div class="tab-panels">
@@ -219,6 +226,17 @@
               <button type="button" data-theme-opt="dark">Escuro</button>
             </div>
           </div>
+        </section>
+
+        <!-- Atualizações do Vydra -->
+        <section data-panel="updates">
+          <div class="info-grid" id="appUpdateInfo"></div>
+          <div class="row gap">
+            <button class="primary-btn" id="checkAppUpdate">Verificar atualizações</button>
+          </div>
+          <div class="upd-status" id="appUpdateStatus"></div>
+          <label class="check"><input type="checkbox" id="s_auto_check_updates"> Verificar atualizações ao abrir o app</label>
+          <p class="muted small">A atualização baixa a nova versão, fecha o Vydra, troca os arquivos e abre o app de novo. Suas configurações e o histórico não são afetados.</p>
         </section>
 
         <!-- Motor -->

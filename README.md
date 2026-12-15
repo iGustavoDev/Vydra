@@ -28,6 +28,7 @@ A interface é limpa, no estilo das ferramentas de IA: basta colar o link.
 - **Fila:** downloads em paralelo (1 a 4), com progresso, velocidade e tempo restante. Dá para pausar, retomar, cancelar e tentar de novo.
 - **Histórico:** fica na barra lateral, com busca, "abrir", "mostrar na pasta" e "baixar novamente".
 - **Configurações:** pasta, modelo de nome, padrões, limite de velocidade, arquivo de registro e tema claro, escuro ou do sistema.
+- **Atualização do próprio Vydra pelo app:** ao abrir, ele avisa se há versão nova (ou verifique em Configurações → Atualizações). Um clique baixa, confere e instala, e o app reabre já atualizado.
 - **Atualização do motor yt-dlp pelo app**, em Configurações → Motor, sem reinstalar.
 
 ## Estrutura
@@ -41,6 +42,7 @@ A interface é limpa, no estilo das ferramentas de IA: basta colar o link.
 | `app/queue_manager.py` | Fila, progresso, pausar e cancelar |
 | `app/engine.py` | Carrega o yt-dlp e localiza ffmpeg e deno |
 | `app/updater.py` | Atualiza o motor yt-dlp |
+| `app/selfupdate.py`, `app/version.py` | Atualiza o próprio Vydra a partir das Releases; versão do app (gravada pelo workflow) |
 | `app/settings.py`, `app/history.py` | Configurações em JSON e histórico em SQLite |
 | `web/` | Interface em HTML, CSS e JS puro, sem build |
 

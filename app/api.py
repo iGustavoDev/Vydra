@@ -4,10 +4,11 @@ Atenção: o pywebview expõe todo atributo público; por isso o estado interno 
 """
 import logging
 import os
+import threading
 
 import webview
 
-from . import engine, extractor, history, paths, settings, updater, winutil
+from . import engine, events, extractor, history, paths, selfupdate, settings, updater, winutil
 from .queue_manager import QueueManager
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,8 @@ class Api:
             "settings": settings.load(),
             "jobs": self._queue.list(),
             "version": engine.version(),
+            "app_version": selfupdate.current_version(),
+            "update_result": selfupdate.pop_result(),
             "engine_source": engine.engine_source(),
             "ffmpeg": engine.ffmpeg_location(),
             "js_runtime": next(iter(engine.js_runtimes()), None),
@@ -160,6 +163,42 @@ class Api:
 
     def reset_engine(self):
         updater.reset()
+        return _ok()
+
+    # ---------------------------------------------------------- atualização do app
+    def check_app_update(self):
+        try:
+            return _ok(selfupdate.check())
+        except Exception as e:  # noqa: BLE001
+            log.warning("verificação de atualização falhou: %s", e)
+            return _err(f"Não foi possível verificar: {e}")
+
+    def download_app_update(self):
+        if self._queue.has_active():
+            return _err("Há downloads em andamento. Espere terminar ou cancele antes de atualizar.")
+        def progress(stage, done, total):
+            events.emit("app_update", {"stage": stage, "done": done, "total": total},
+                        key="app_update", throttle=stage == "download")
+        try:
+            return _ok(selfupdate.download(progress))
+        except Exception as e:  # noqa: BLE001
+            log.exception("download da atualização falhou")
+            return _err(f"Falha ao baixar a atualização: {e}")
+
+    def install_app_update(self, version):
+        if self._queue.has_active():
+            return _err("Há downloads em andamento. Espere terminar ou cancele antes de atualizar.")
+        try:
+            selfupdate.install(str(version))
+        except Exception as e:  # noqa: BLE001
+            log.exception("instalação da atualização falhou")
+            return _err(f"Falha ao instalar: {e}")
+        # Fecha a janela logo depois de responder ao JS; o script assume a partir daí.
+        threading.Timer(0.6, lambda: self._window and self._window.destroy()).start()
+        return _ok()
+
+    def open_releases_page(self, url=None):
+        os.startfile(url if str(url or "").startswith("https://github.com/") else selfupdate.RELEASES_URL)  # noqa: S606
         return _ok()
 
     def open_logs(self):

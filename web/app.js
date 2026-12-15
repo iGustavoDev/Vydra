@@ -794,7 +794,7 @@ $('#newBtn').addEventListener('click', () => {
 const SETTING_KEYS = ['download_dir', 'filename_template', 'subfolder_playlist', 'subfolder_channel', 'concurrent', 'rate_limit',
   'use_archive', 'notify', 'watch_clipboard', 'default_mode', 'default_video_quality', 'default_container', 'default_audio_format',
   'default_audio_quality', 'embed_thumbnail', 'embed_metadata', 'embed_chapters', 'subtitles', 'subtitle_langs', 'subtitle_mode',
-  'subtitle_auto', 'sponsorblock'];
+  'subtitle_auto', 'sponsorblock', 'auto_check_updates'];
 
 function fillSettings() {
   const s = state.settings;
@@ -808,6 +808,7 @@ function fillSettings() {
     `<button class="pill ${(s.sponsorblock_categories || []).includes(k) ? 'active' : ''}" data-sbcat="${k}">${v}</button>`).join('');
   applyTheme();
   renderEngineInfo();
+  renderAppUpdate();
 }
 
 async function saveSetting(values) {
@@ -849,10 +850,11 @@ $('#resetSettings').addEventListener('click', async () => {
   toast('Configurações restauradas.', 'ok');
 });
 
-$$('#settingsTabs button').forEach(b => b.addEventListener('click', () => {
-  $$('#settingsTabs button').forEach(x => x.classList.toggle('active', x === b));
-  $$('.tab-panels section').forEach(p => p.classList.toggle('active', p.dataset.panel === b.dataset.tab));
-}));
+function selectTab(name) {
+  $$('#settingsTabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === name));
+  $$('.tab-panels section').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
+}
+$$('#settingsTabs button').forEach(b => b.addEventListener('click', () => selectTab(b.dataset.tab)));
 function openSettings() { fillSettings(); $('#settingsModal').classList.remove('hidden'); }
 function closeSettings() { $('#settingsModal').classList.add('hidden'); }
 $('#settingsBtn').addEventListener('click', openSettings);
@@ -895,6 +897,90 @@ $('#resetEngine').addEventListener('click', async () => {
   $('#updateStatus').textContent = 'Pronto. Na próxima abertura o app usa o motor embutido.';
 });
 
+/* ------------------------------------------------------------------ atualização do Vydra */
+// state.appUpdate: resultado da última verificação | state.updating: download/instalação em curso
+function renderAppUpdate() {
+  const u = state.appUpdate, cur = state.info.app_version || '?';
+  $('#appUpdateInfo').innerHTML = `
+    <dt>Versão instalada</dt><dd>${esc(cur)}</dd>
+    <dt>Última versão</dt><dd>${u ? esc(u.latest || '?') : '<span class="muted">ainda não verificada</span>'}</dd>`;
+  if (state.updating) return;
+  const st = $('#appUpdateStatus');
+  if (!u) { st.innerHTML = ''; return; }
+  if (!u.update_available) {
+    st.innerHTML = /^\d+\.\d+\.\d+$/.test(cur)
+      ? `<span class="ok-txt">Você já está na versão mais recente.</span>`
+      : `<span class="muted">Versão de desenvolvimento: a atualização automática só funciona no app baixado pelas Releases.</span>`;
+    return;
+  }
+  const size = u.size ? ` <span class="muted">(${fmtBytes(u.size)})</span>` : '';
+  st.innerHTML = `<div>Nova versão disponível: <strong>${esc(u.latest)}</strong>${size}</div>
+    ${u.notes ? `<pre class="upd-notes">${esc(u.notes)}</pre>` : ''}
+    ${u.blocker
+      ? `<span class="err-txt">${esc(u.blocker)}</span><div class="row gap"><button class="ghost-btn small outline" id="openRelease">Abrir página da versão</button></div>`
+      : `<div class="row gap"><button class="primary-btn" id="installAppUpdate">Baixar e instalar</button></div>`}`;
+  const open = $('#openRelease');
+  if (open) open.onclick = () => call('open_releases_page', u.page);
+  const inst = $('#installAppUpdate');
+  if (inst) inst.onclick = installAppUpdate;
+}
+
+function showUpdateBanner() {
+  const u = state.appUpdate;
+  const show = !!(u && u.update_available && !state.bannerDismissed);
+  if (show) $('#updateBannerText').textContent = `Nova versão do Vydra disponível: ${u.latest}`;
+  $('#updateBanner').classList.toggle('hidden', !show);
+}
+
+async function checkAppUpdate(silent = false) {
+  const btn = $('#checkAppUpdate'), st = $('#appUpdateStatus');
+  if (state.updating) return;
+  if (!silent) { btn.disabled = true; st.textContent = 'Verificando…'; }
+  try {
+    state.appUpdate = await call('check_app_update');
+    renderAppUpdate();
+    showUpdateBanner();
+  } catch (e) {
+    if (!silent) st.innerHTML = `<span class="err-txt">${esc(e.message)}</span>`;
+  } finally { btn.disabled = false; }
+}
+
+async function installAppUpdate() {
+  const u = state.appUpdate, st = $('#appUpdateStatus');
+  state.updating = true;
+  $('#checkAppUpdate').disabled = true;
+  $('#updateBanner').classList.add('hidden');
+  st.innerHTML = `<div id="updText">Baixando a versão ${esc(u.latest)}…</div><div class="bar"><i id="updBar"></i></div>`;
+  try {
+    const r = await call('download_app_update');
+    $('#updText').textContent = 'Reiniciando o Vydra para concluir a atualização…';
+    $('#updBar').parentElement.classList.add('indet');
+    await call('install_app_update', r.version);
+  } catch (e) {
+    state.updating = false;
+    $('#checkAppUpdate').disabled = false;
+    renderAppUpdate();
+    st.insertAdjacentHTML('afterbegin', `<span class="err-txt">${esc(e.message)}</span>`);
+  }
+}
+
+function onAppUpdateProgress(p) {
+  const text = $('#updText'), bar = $('#updBar');
+  if (!text || !bar) return;
+  if (p.stage === 'extract') {
+    text.textContent = 'Preparando os arquivos…';
+    bar.parentElement.classList.add('indet');
+    return;
+  }
+  const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+  bar.style.width = `${pct}%`;
+  text.textContent = `Baixando… ${pct}% (${fmtBytes(p.done)}${p.total ? ` de ${fmtBytes(p.total)}` : ''})`;
+}
+
+$('#checkAppUpdate').addEventListener('click', () => checkAppUpdate());
+$('#updateBannerGo').addEventListener('click', () => { openSettings(); selectTab('updates'); });
+$('#updateBannerClose').addEventListener('click', () => { state.bannerDismissed = true; showUpdateBanner(); });
+
 /* ------------------------------------------------------------------ eventos do Python */
 window.__onEvent = (name, p) => {
   switch (name) {
@@ -908,6 +994,7 @@ window.__onEvent = (name, p) => {
       break;
     case 'queue_idle': toast(p.message, p.failed ? 'err' : 'ok'); break;
     case 'history_changed': loadHistory(); break;
+    case 'app_update': onAppUpdateProgress(p); break;
   }
 };
 
@@ -923,8 +1010,8 @@ async function init() {
     const s = await call('get_state');
     state.settings = s.settings;
     state.info = s;
-    $('#versionLabel').textContent = `yt-dlp ${s.version}`;
-    $('#versionLabel').title = `Motor ${s.engine_source}`;
+    $('#versionLabel').textContent = `Vydra ${s.app_version}`;
+    $('#versionLabel').title = `Motor yt-dlp ${s.version} (${s.engine_source})`;
     setMode(s.settings.default_mode || 'video');
     applyTheme();
     (s.jobs || []).forEach(j => state.jobs.set(j.id, j));
@@ -932,6 +1019,10 @@ async function init() {
     loadHistory();
     if (!s.ffmpeg) toast('FFmpeg não encontrado: algumas conversões não vão funcionar.', 'err');
     setTimeout(checkClipboard, 400);
+    const ur = s.update_result;
+    if (ur && ur.ok) toast(`Vydra atualizado para a versão ${ur.version}.`, 'ok');
+    else if (ur) toast(`A atualização falhou e a versão anterior foi mantida: ${ur.message}`, 'err');
+    if (s.settings.auto_check_updates) setTimeout(() => checkAppUpdate(true), 2500);
   } catch (e) {
     toast(`Falha ao iniciar: ${e.message}`, 'err');
   }

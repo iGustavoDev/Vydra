@@ -477,6 +477,22 @@ body[data-theme="dark"] .seg button.active { background: var(--surface-hover); }
 .info-grid dt { color: var(--muted); }
 .info-grid dd { margin: 0; word-break: break-all; }
 .ok-txt { color: var(--ok); }
+/* ---------- atualização do app ---------- */
+.update-banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 auto 6px; width: calc(100% - 48px); max-width: 772px;
+  padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--text-2); font-size: 13.5px;
+}
+.update-banner .ub-ico { display: flex; color: var(--accent); flex: none; }
+.update-banner .ub-ico .ico { width: 17px; height: 17px; }
+.update-banner .ub-text { flex: 1; }
+.update-banner .icon-btn { width: 28px; height: 28px; }
+.upd-status { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.upd-status:empty { display: none; }
+.upd-status .bar { height: 6px; }
+.upd-notes {
+  margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font: 12.5px/1.5 var(--mono);
+  padding: 10px 12px; border-radius: 10px; background: var(--surface-2); color: var(--text-2);
+}
 .err-txt { color: var(--err); }
 
 /* ---------- toasts ---------- */
