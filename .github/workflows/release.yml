@@ -1,0 +1,72 @@
+# Gera o Vydra portátil no Windows e publica numa Release do GitHub.
+#
+# - Tag "v*" (ex.: git tag v1.0.0 && git push --tags): build + Release com o .zip.
+# - Execução manual (aba Actions → Build e Release → Run workflow): só o build,
+#   e o .zip fica disponível como artefato da execução, sem criar Release.
+name: Build e Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Instalar ffmpeg e ffprobe (builds do yt-dlp)
+        run: |
+          $url = 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\ffmpeg.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          # Coloca na frente do PATH para não usar outro ffmpeg que exista na imagem do runner
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Gerar o executável
+        run: .\build.ps1
+
+      - name: Conferir binários empacotados
+        run: |
+          foreach ($exe in 'Vydra\Vydra.exe', 'Vydra\bin\ffmpeg.exe', 'Vydra\bin\ffprobe.exe', 'Vydra\bin\deno.exe') {
+            if (-not (Test-Path "dist\$exe")) { throw "Faltando no pacote: dist\$exe" }
+          }
+
+      - name: Nomear o .zip
+        id: zip
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $name = "Vydra-$ver-windows-x64.zip"
+          Move-Item 'dist\Vydra-portable.zip' "dist\$name"
+          "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.zip.outputs.name }}
+          path: dist/${{ steps.zip.outputs.name }}
+          compression-level: 0
+
+      - name: Publicar Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/${{ steps.zip.outputs.name }}
+          generate_release_notes: true
