@@ -15,6 +15,7 @@ const state = {
   history: [],
   lastClip: '',
   openClipNext: false,
+  suggestion: null,     // atalho escolhido abaixo do campo (video | audio | playlist | clip)
   info: {},
 };
 let cardSeq = 0;
@@ -122,14 +123,40 @@ function setMode(m) {
   state.mode = m;
   $$('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
 }
-$$('#modeSeg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+$$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+  setMode(b.dataset.mode);
+  // "Vídeo em MP4" / "Só o áudio em MP3" deixam de valer se o modo mudar
+  const sg = state.suggestion;
+  if ((sg === 'video' || sg === 'audio') && sg !== b.dataset.mode) selectSuggestion(null);
+}));
 
+/* Atalhos abaixo do campo: o escolhido fica destacado até o envio; clicar de novo desmarca. */
+const SUGGEST_PLACEHOLDER = {
+  video: 'Cole aqui o link do vídeo…',
+  audio: 'Cole o link para extrair o áudio…',
+  playlist: 'Cole o link da playlist…',
+  clip: 'Cole o link do vídeo que você quer cortar…',
+};
+function markSuggestion(s) {
+  state.suggestion = s;
+  $$('#suggestions button').forEach(b => {
+    const on = b.dataset.suggest === s;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+function selectSuggestion(s) {
+  markSuggestion(s);
+  state.openClipNext = s === 'clip';
+  input.placeholder = SUGGEST_PLACEHOLDER[s] || SUGGEST_PLACEHOLDER.video;
+}
 $$('#suggestions button').forEach(b => b.addEventListener('click', () => {
   const s = b.dataset.suggest;
-  if (s === 'video' || s === 'audio') setMode(s);
-  if (s === 'playlist') input.placeholder = 'Cole o link da playlist…';
-  else if (s === 'clip') { state.openClipNext = true; input.placeholder = 'Cole o link do vídeo que você quer cortar…'; }
-  else input.placeholder = s === 'audio' ? 'Cole o link para extrair o áudio…' : 'Cole aqui o link do vídeo…';
+  if (state.suggestion === s) selectSuggestion(null);
+  else {
+    if (s === 'video' || s === 'audio') setMode(s);
+    selectSuggestion(s);
+  }
   input.focus();
 }));
 
@@ -139,6 +166,7 @@ function submit() {
   const links = raw.split(/\s+/).filter(Boolean);
   input.value = '';
   input.placeholder = 'Cole outro link…';
+  markSuggestion(null);  // o corte pedido (openClipNext) continua valendo para este envio
   autoresize();
   hideClipChip();
   links.forEach(l => analyzeLink(l));
@@ -786,7 +814,7 @@ $('#newBtn').addEventListener('click', () => {
   for (const [id, c] of state.cards) if (!c.el?.isConnected) state.cards.delete(id);
   $('#main').classList.add('is-empty');
   $$('.h-item').forEach(x => x.classList.remove('active'));
-  input.placeholder = 'Cole aqui o link do vídeo…';
+  selectSuggestion(null);
   input.focus();
 });
 

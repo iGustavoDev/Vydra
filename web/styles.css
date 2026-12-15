@@ -244,10 +244,12 @@ body[data-theme="dark"] .seg button.active { background: var(--surface-hover); }
 .suggestions button {
   display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: 999px;
   border: 1px solid var(--border); color: var(--text-2); font-size: 13.5px; background: transparent;
-  transition: background .15s, color .15s;
+  transition: background .15s, color .15s, border-color .15s;
 }
 .suggestions button:hover { background: var(--surface-hover); color: var(--text); }
-.suggestions .ico { width: 15px; height: 15px; color: var(--muted); }
+.suggestions .ico { width: 15px; height: 15px; color: var(--muted); transition: color .15s; }
+.suggestions button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.suggestions button.active .ico { color: var(--accent); }
 
 .clip-chip {
   position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
